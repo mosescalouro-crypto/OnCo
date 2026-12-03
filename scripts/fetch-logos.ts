@@ -4,7 +4,7 @@
  * Resolution order per entity:
  *   1. Wikidata: search by name (or manual override QID), verify P31 is an organisation-like class and,
  *      when the item has P856 (official website), that its domain matches ours; take P154 (logo image)
- *      from Wikimedia Commons (SVG as-is, raster via Special:FilePath?width=512).
+ *      from Wikimedia Commons (SVG after an active-content check, raster via Special:FilePath?width=512).
  *   2. Clearbit logo API by domain (PNG, 256px). Dead since the API was retired: logo.clearbit.com no longer resolves,
  *      the 2026-09-25 run returned 0 from it out of 1,692 entries, and every call is a wasted timeout. Kept only so
  *      the resolution order still reads as it was; the favicon step below carries the fallback on its own now.
@@ -19,6 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { graph } from "../src/lib/graph";
+import { svgContainsActiveContent } from "./lib/svg-active-content";
 
 const OUT = join(process.cwd(), "public", "logos");
 mkdirSync(OUT, { recursive: true });
@@ -203,6 +204,7 @@ async function wikidataLogo(id: string, name: string, website: string): Promise<
     const got = await getBytes(url);
     if (!got || got.buf.length === 0 || got.buf.length > MAX_BYTES || got.type.includes("text/html")) continue;
     const ext = isSvg ? "svg" : got.type.includes("png") ? "png" : got.type.includes("jpeg") ? "jpg" : "png";
+    if (ext === "svg" && svgContainsActiveContent(got.buf)) continue;
     const out = `${id}.${ext}`;
     writeFileSync(join(OUT, out), got.buf);
     let license: string | undefined, attribution: string | undefined;
@@ -221,6 +223,7 @@ async function clearbitLogo(id: string, website: string): Promise<Entry | null> 
   const got = await getBytes(`https://logo.clearbit.com/${d}?size=256`);
   if (!got || got.buf.length < 200 || got.buf.length > MAX_BYTES || !got.type.startsWith("image/")) return null;
   const ext = got.type.includes("svg") ? "svg" : got.type.includes("jpeg") ? "jpg" : "png";
+  if (ext === "svg" && svgContainsActiveContent(got.buf)) return null;
   const out = `${id}.${ext}`; writeFileSync(join(OUT, out), got.buf);
   return { file: out, source: "clearbit" };
 }
@@ -232,6 +235,7 @@ async function faviconLogo(id: string, website: string): Promise<Entry | null> {
   // Reject tiny icons: a PNG stores its width in bytes 16 to 19 of the IHDR chunk; anything under 24 px is a 16 px favicon upscaled by nothing.
   if (got.type.includes("png") && got.buf.length > 24 && got.buf.readUInt32BE(16) < 24) return null;
   const ext = got.type.includes("png") ? "png" : got.type.includes("svg") ? "svg" : got.type.includes("jpeg") ? "jpg" : "ico";
+  if (ext === "svg" && svgContainsActiveContent(got.buf)) return null;
   const out = `${id}.${ext}`; writeFileSync(join(OUT, out), got.buf);
   return { file: out, source: "favicon" };
 }
@@ -260,4 +264,5 @@ async function main() {
   console.log(`logos: ${Object.keys(index).length} entries, ${(total / 1024 / 1024).toFixed(1)} MB;`, counts);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+const isMain = process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/fetch-logos.ts");
+if (isMain) main().catch((e) => { console.error(e); process.exit(1); });

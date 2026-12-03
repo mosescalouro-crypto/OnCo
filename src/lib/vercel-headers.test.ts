@@ -53,6 +53,14 @@ describe("vercel.json caching", () => {
     expect(effective("/icon.svg")).toBe("public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800");
   });
 
+  it("sandboxes SVG documents so a scripted Commons logo cannot run on navigation", () => {
+    const svg = config.headers.find((r) => r.source === "/(.*)\\.svg");
+    expect(svg?.headers.find((h) => h.key === "Content-Security-Policy")?.value).toBe("default-src 'none'; sandbox");
+    expect(svg?.headers.find((h) => h.key === "X-Content-Type-Options")?.value).toBe("nosniff");
+    const images = config.headers.find((r) => r.source.includes("svg|png"));
+    expect(images?.headers.find((h) => h.key === "X-Content-Type-Options")?.value).toBe("nosniff");
+  });
+
   it("does not touch the redirects or the ignore command", () => {
     expect(config.redirects.length).toBeGreaterThanOrEqual(60);
     expect(config.redirects[0]).toMatchObject({ destination: "https://onco.cc/:path*", permanent: true });
